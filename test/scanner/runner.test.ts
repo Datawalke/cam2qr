@@ -78,3 +78,34 @@ describe('decode worker runner self-heal', () => {
     runner.destroy();
   });
 });
+
+/** A worker that constructs and accepts work but never answers. */
+class SilentWorker {
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  onerror: ((event: unknown) => void) | null = null;
+  terminated = false;
+  postMessage(): void {}
+  terminate(): void {
+    this.terminated = true;
+  }
+}
+
+describe('decode worker runner teardown', () => {
+  /**
+   * destroy() used to drop the pending map without settling its promises, so
+   * an awaiting caller (QrScanner.tick) hung forever, holding the captured
+   * frame and never running its `finally`. One leak per mount/unmount cycle.
+   */
+  it('rejects scans still in flight when the runner is destroyed', async () => {
+    vi.stubGlobal('Worker', SilentWorker);
+
+    const runner = createDecodeRunner(true);
+    const pending = runner.scan(qrFrame('never answered'), {});
+    runner.destroy();
+
+    await expect(pending).rejects.toMatchObject({
+      name: 'DecodeError',
+      code: 'runner-failed',
+    });
+  });
+});

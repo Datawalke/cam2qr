@@ -68,6 +68,19 @@ describe('parseContent', () => {
     });
   });
 
+  // The `;;` terminator is conventional, not universal. Fields used to commit
+  // only on their closing `;`, so an unterminated last field was dropped —
+  // taking the SSID with it and silently degrading the payload to plain text.
+  it('parses WiFi payloads whose last field is not semicolon-terminated', () => {
+    expect(parseContent('WIFI:S:mynet')).toEqual({ type: 'wifi', ssid: 'mynet' });
+    expect(parseContent('WIFI:T:WPA;S:mynet;P:pw')).toEqual({
+      type: 'wifi',
+      ssid: 'mynet',
+      security: 'WPA',
+      password: 'pw',
+    });
+  });
+
   it('parses open WiFi networks without leaking a password field', () => {
     expect(parseContent('WIFI:S:cafe;T:nopass;;')).toEqual({
       type: 'wifi',

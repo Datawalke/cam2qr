@@ -19,7 +19,7 @@ window.CAM2QR_SNIPPETS = {
   'grayscale': {
     file: "src/detect/grayscale.ts",
     line: 10,
-    code: "/**\n * RGBA → luminance using integer BT.601 weights\n * (0.299 R + 0.587 G + 0.114 B), the standard for barcode luminance sources.\n */\nexport function toGrayscale(image: ImageDataLike): GrayImage {\n  const { data, width, height } = image;\n  if (data.length < width * height * 4) {\n    throw new RangeError('image data too short for RGBA dimensions');\n  }\n  const luma = new Uint8Array(width * height);\n  for (let i = 0, p = 0; i < luma.length; i++, p += 4) {\n    luma[i] = (77 * data[p]! + 150 * data[p + 1]! + 29 * data[p + 2]!) >> 8;\n  }\n  return { luma, width, height };\n}",
+    code: "/**\n * RGBA → luminance using integer BT.601 weights\n * (0.299 R + 0.587 G + 0.114 B), the standard for barcode luminance sources.\n */\nexport function toGrayscale(image: ImageDataLike): GrayImage {\n  const { data, width, height } = image;\n  // Checked before the length guard, which a NaN dimension slips through\n  // (every comparison against NaN is false) to report \"no code found\" for what\n  // is really malformed input.\n  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 0 || height < 0) {\n    throw new RangeError(`invalid image dimensions ${width}x${height}`);\n  }\n  if (data.length < width * height * 4) {\n    throw new RangeError('image data too short for RGBA dimensions');\n  }\n  const luma = new Uint8Array(width * height);\n  for (let i = 0, p = 0; i < luma.length; i++, p += 4) {\n    luma[i] = (77 * data[p]! + 150 * data[p + 1]! + 29 * data[p + 2]!) >> 8;\n  }\n  return { luma, width, height };\n}",
   },
   'homography': {
     file: "src/detect/perspective.ts",

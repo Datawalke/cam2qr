@@ -10,10 +10,15 @@ type ExtendedCapabilities = {
 };
 
 export function getTrackCapabilities(track: MediaStreamTrack): CameraCapabilities {
-  const raw: ExtendedCapabilities =
-    typeof track.getCapabilities === 'function'
-      ? (track.getCapabilities() as ExtendedCapabilities)
-      : {};
+  let raw: ExtendedCapabilities = {};
+  try {
+    if (typeof track.getCapabilities === 'function') {
+      raw = track.getCapabilities() as ExtendedCapabilities;
+    }
+  } catch {
+    // Some implementations throw on an ended track; "no capabilities" is the
+    // honest answer, and this accessor is documented never to throw.
+  }
   const zoom = raw.zoom;
   return {
     torch: raw.torch === true,
@@ -25,13 +30,31 @@ export function getTrackCapabilities(track: MediaStreamTrack): CameraCapabilitie
 }
 
 /**
+ * Applies one advanced constraint, reporting success as a boolean. Rejection
+ * counts as "not applied", never as a throw: plenty of devices advertise a
+ * capability and then refuse the constraint (`OverconstrainedError`,
+ * `NotSupportedError`), and an ended track refuses everything.
+ */
+async function applyAdvanced(
+  track: MediaStreamTrack,
+  constraint: MediaTrackConstraintSet,
+): Promise<boolean> {
+  try {
+    await track.applyConstraints({ advanced: [constraint] });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Turns the torch on/off. Resolves to false (without throwing) when the
- * device has no controllable torch, so callers can no-op gracefully.
+ * device has no controllable torch — or advertises one it will not actually
+ * apply — so callers can no-op gracefully.
  */
 export async function applyTorch(track: MediaStreamTrack, on: boolean): Promise<boolean> {
   if (!getTrackCapabilities(track).torch) return false;
-  await track.applyConstraints({ advanced: [{ torch: on } as MediaTrackConstraintSet] });
-  return true;
+  return applyAdvanced(track, { torch: on } as MediaTrackConstraintSet);
 }
 
 /** Sets zoom, clamped to the supported range. False when unsupported. */
@@ -39,6 +62,5 @@ export async function applyZoom(track: MediaStreamTrack, zoom: number): Promise<
   const range = getTrackCapabilities(track).zoom;
   if (range === null) return false;
   const clamped = Math.min(range.max, Math.max(range.min, zoom));
-  await track.applyConstraints({ advanced: [{ zoom: clamped } as MediaTrackConstraintSet] });
-  return true;
+  return applyAdvanced(track, { zoom: clamped } as MediaTrackConstraintSet);
 }
