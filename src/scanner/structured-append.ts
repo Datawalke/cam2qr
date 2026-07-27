@@ -5,6 +5,17 @@ import type { QrResult, StructuredAppend } from '../types.js';
 const DEFAULT_PART_TTL_MS = 30_000;
 
 /**
+ * Whether a header can actually address a slot in a sequence worth waiting
+ * for. A symbol carrying a degenerate header (a one-symbol "sequence", or an
+ * index past the end — reachable through a miscorrection, since the header is
+ * only RS-protected) is a complete payload on its own and must be emitted
+ * rather than withheld for parts that will never arrive.
+ */
+export function isReassemblable(header: StructuredAppend | undefined): header is StructuredAppend {
+  return header !== undefined && header.total >= 2 && header.index < header.total;
+}
+
+/**
  * Collects structured-append symbols across scan ticks and joins a sequence
  * once every part has been seen and the parity byte (XOR of all payload
  * bytes) checks out. Parts re-seen while in view refresh their sequence and
@@ -26,7 +37,7 @@ export class StructuredAppendAssembler {
    */
   add(result: QrResult, now: number): QrResult | null {
     const header = result.structuredAppend;
-    if (!header || header.total < 2 || header.index >= header.total) return null;
+    if (!isReassemblable(header)) return null;
     this.expire(now);
 
     const key = `${header.total}:${header.parity}`;

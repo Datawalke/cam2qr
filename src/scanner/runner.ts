@@ -1,4 +1,5 @@
 import { type FrameScan, type ScanFrameOptions, scanFrame } from '../decode.js';
+import { DecodeError } from '../errors.js';
 import type { ImageDataLike } from '../types.js';
 import { tryCreateNativeRunner } from './native.js';
 
@@ -120,7 +121,14 @@ function createWorkerRunner(worker: Worker, fallback: () => DecodeRunner): Decod
     destroy(): void {
       if (!inline) worker.terminate();
       inline?.destroy();
+      // Reject rather than drop: a scan promise that never settles strands its
+      // awaiting caller (and the frame it captured) for the life of the page,
+      // so a mount/unmount cycle leaks one of each.
+      const inflight = [...pending.values()];
       pending.clear();
+      for (const entry of inflight) {
+        entry.reject(new DecodeError('runner-failed', 'decode runner was destroyed'));
+      }
     },
   };
 }

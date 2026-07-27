@@ -13,6 +13,12 @@ export interface GrayImage {
  */
 export function toGrayscale(image: ImageDataLike): GrayImage {
   const { data, width, height } = image;
+  // Checked before the length guard, which a NaN dimension slips through
+  // (every comparison against NaN is false) to report "no code found" for what
+  // is really malformed input.
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 0 || height < 0) {
+    throw new RangeError(`invalid image dimensions ${width}x${height}`);
+  }
   if (data.length < width * height * 4) {
     throw new RangeError('image data too short for RGBA dimensions');
   }

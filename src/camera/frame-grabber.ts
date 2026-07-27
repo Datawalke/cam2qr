@@ -9,7 +9,12 @@ export interface Region {
 
 /** Produces RGBA frames from a live source; a scanner-internal seam. */
 export interface FrameSource {
-  /** Returns the current frame (cropped to region), or null if not ready. */
+  /**
+   * Returns the current frame (cropped to region), or null if not ready. The
+   * region is clamped to the frame bounds via `clampRegion` — the scanner maps
+   * decode coordinates back by that same clamp, so an implementation must not
+   * crop to some other rectangle.
+   */
   grab(region?: Region): ImageDataLike | null;
   destroy(): void;
 }

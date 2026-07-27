@@ -1,5 +1,51 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **`pauseOnHidden` resumed a scanner the caller had deliberately paused.** Hiding the page
+  auto-pauses and claims the suspension; an explicit `pause()` while already paused returned
+  early without taking that claim over, so coming back to the page resumed decoding anyway.
+  Setting the React/Vue/Svelte `paused` prop while the tab was backgrounded was silently
+  discarded — the scanner came forward decoding and firing `onDecode`. `pause()`, `resume()`
+  and `stop()` now take ownership of the suspension, so only the automatic pause is
+  automatically undone. (`stop()` also no longer leaks a stale claim into the next
+  `start()`.) The whole visibility path had no test coverage: the scanner suite runs in the
+  `node` environment, where `document` is undefined.
+- **`setTorch()` / `setZoom()` rejected instead of resolving `false`.** The capability probe
+  was guarded but `applyConstraints` was not, so devices that advertise a torch and then
+  refuse the constraint (routine on Android), or a track that has ended, produced a rejected
+  promise against a documented "resolves false when unsupported, no throw" contract — an
+  unhandled rejection in both bundled demos, which call it exactly as the README shows.
+  `getCapabilities()` likewise no longer propagates a throw from `getCapabilities()` on an
+  ended track.
+- **`scanRegion` corner points were offset by the requested region rather than the captured
+  one.** The frame grabber clamps the region to the video bounds and the scanner offset
+  results by the raw request, so any region that ran off the frame, or carried a fractional
+  origin (a centered square computed from `videoWidth` commonly does), reported corner points
+  that did not match the video — enough to place an overlay outside the frame entirely.
+- **Destroying the decode runner left in-flight scans unsettled.** `destroy()` dropped the
+  pending map without rejecting its promises, so `QrScanner.tick()` awaited forever, retained
+  the captured frame, and never ran its cleanup — one leaked promise and frame per
+  mount/unmount cycle. In-flight scans now reject with `DecodeError('runner-failed')`.
+- **A degenerate structured-append header silently swallowed the symbol.** The header is
+  RS-protected but not otherwise validated, so a miscorrection could yield one addressing no
+  reachable slot (a one-symbol "sequence", or an index past the end). Those went to the
+  assembler and were withheld forever: a symbol that decoded fine never fired, with no error
+  either. They are now emitted on their own.
+- **`setCamera()` issued during the async startup window was silently ignored.** `this.stream`
+  is not assigned yet at that point, so the call recorded the new options and returned while
+  the in-flight `getUserMedia` continued with the old constraints — the scanner came up on
+  the previous camera and both promises reported success. The switch now supersedes the
+  in-flight acquisition.
+- `parseContent` no longer drops the last field of a WiFi payload that is not
+  `;`-terminated. The `;;` terminator is conventional, not universal, and losing the field
+  took the SSID with it, degrading `WIFI:S:mynet` to plain text.
+- `decode()` now throws `RangeError` on NaN, infinite, fractional, or negative dimensions.
+  The buffer-length guard is a comparison, and comparisons against NaN are false, so such
+  input slipped through and reported "no code found" for what is really a caller bug.
+
 ## 1.1.1 — 2026-07-17
 
 ### Fixed

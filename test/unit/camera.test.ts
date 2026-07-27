@@ -122,6 +122,38 @@ describe('track capabilities', () => {
     expect(await applyZoom(track as unknown as MediaStreamTrack, 10)).toBe(true);
     expect(track.applyConstraints).toHaveBeenCalledWith({ advanced: [{ zoom: 4 }] });
   });
+
+  // Devices that advertise a capability and then refuse the constraint are
+  // common (Android torch especially), and an ended track refuses everything.
+  // The documented contract is a false, not a rejection — callers wire these to
+  // a button and would get an unhandled rejection otherwise.
+  it('reports a refused torch constraint as not applied instead of throwing', async () => {
+    const track = makeFakeTrack({ torch: true });
+    track.applyConstraints.mockRejectedValueOnce(
+      Object.assign(new Error('torch'), { name: 'OverconstrainedError' }),
+    );
+    await expect(applyTorch(track as unknown as MediaStreamTrack, true)).resolves.toBe(false);
+  });
+
+  it('reports a refused zoom constraint as not applied instead of throwing', async () => {
+    const track = makeFakeTrack({ zoom: { min: 1, max: 4, step: 0.1 } });
+    track.applyConstraints.mockRejectedValueOnce(
+      Object.assign(new Error('zoom'), { name: 'NotSupportedError' }),
+    );
+    await expect(applyZoom(track as unknown as MediaStreamTrack, 2)).resolves.toBe(false);
+  });
+
+  it('reports no capabilities when the track throws on getCapabilities', () => {
+    const track = {
+      getCapabilities: () => {
+        throw new Error('track ended');
+      },
+    };
+    expect(getTrackCapabilities(track as unknown as MediaStreamTrack)).toEqual({
+      torch: false,
+      zoom: null,
+    });
+  });
 });
 
 describe('clampRegion', () => {

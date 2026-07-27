@@ -145,6 +145,11 @@ function parseWifi(text: string): ParsedContent | null {
       value += char;
     }
   }
+  // The `;;` terminator is conventional, not universal. Commit a field left
+  // open at the end of the payload rather than dropping it — an unterminated
+  // `WIFI:S:mynet` otherwise falls all the way through to plain text.
+  if (inValue && key !== '') fields.set(key.toUpperCase(), value);
+
   const ssid = fields.get('S');
   if (ssid === undefined || ssid === '') return null;
 

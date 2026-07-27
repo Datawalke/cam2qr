@@ -5,6 +5,7 @@ import { DecodeError } from '../../src/errors.js';
 import { QrScanner } from '../../src/scanner/scanner.js';
 import type { Detection, ImageDataLike, QrResult } from '../../src/types.js';
 import {
+  makeDeferredMediaDevices,
   makeFakeMediaDevices,
   makeFakeStream,
   makeFakeTrack,
@@ -279,6 +280,37 @@ describe('QrScanner', () => {
     scanner.destroy();
   });
 
+  /**
+   * The header is RS-protected but not otherwise validated, so a miscorrection
+   * (or an odd encoder) can produce one that addresses no reachable sequence
+   * slot. Routing those into the assembler withheld them forever: a symbol
+   * that decoded perfectly well simply never fired, with no error either.
+   */
+  it.each([
+    { name: 'a single-symbol sequence', header: [0, 1] as const },
+    { name: 'an index past the end', header: [5, 3] as const },
+  ])('emits a symbol carrying %s rather than withholding it', async ({ header }) => {
+    const decoded: string[] = [];
+    const { scanner, loop } = makeScanner({
+      frames: () => blankFrame(),
+      createRunner: () => ({
+        scan: async () => ({
+          results: [structuredPart(header[0], header[1], 0, 'degenerate')],
+          detections: [],
+        }),
+        destroy() {},
+      }),
+      scannerOptions: {
+        structuredAppend: 'reassemble',
+        onDecode: (r) => decoded.push(r.text),
+      },
+    });
+    await scanner.start();
+    await loop.runTick();
+    expect(decoded).toEqual(['degenerate']);
+    scanner.destroy();
+  });
+
   it('stops after the first decode with stopOnDecode', async () => {
     const decoded: string[] = [];
     const { scanner, track, loop } = makeScanner({
@@ -410,6 +442,40 @@ describe('QrScanner', () => {
     scanner.destroy();
   });
 
+  /**
+   * grab() captures the region clamped to the video bounds, so the offset that
+   * maps results back has to be the clamped rectangle. Offsetting by the raw
+   * request put every corner point off by the clamped-away distance — enough
+   * to plant an overlay outside the video for an out-of-bounds region.
+   */
+  it.each([
+    { name: 'a negative origin', region: { x: -100, y: -60 }, expected: { x: 0, y: 0 } },
+    { name: 'a fractional origin', region: { x: 40.7, y: 30.2 }, expected: { x: 40, y: 30 } },
+    {
+      name: 'an origin past the frame edge',
+      region: { x: 900, y: 700 },
+      expected: { x: 639, y: 479 }, // video is 640×480
+    },
+  ])('offsets corner points by the clamped region for $name', async ({ region, expected }) => {
+    const image = qrFrame('clamped region');
+    const decoded: QrResult[] = [];
+    const { scanner, loop } = makeScanner({
+      frames: () => image,
+      scannerOptions: {
+        scanRegion: { ...region, width: image.width, height: image.height },
+        onDecode: (r) => decoded.push(r),
+      },
+    });
+    await scanner.start();
+    await loop.runTick();
+
+    const direct = decode(image)!;
+    expect(decoded).toHaveLength(1);
+    expect(decoded[0]!.cornerPoints[0]!.x).toBeCloseTo(direct.cornerPoints[0]!.x + expected.x, 5);
+    expect(decoded[0]!.cornerPoints[0]!.y).toBeCloseTo(direct.cornerPoints[0]!.y + expected.y, 5);
+    scanner.destroy();
+  });
+
   it('controls torch when the track supports it', async () => {
     const { scanner, track } = makeScanner({ capabilities: { torch: true } });
     await scanner.start();
@@ -444,6 +510,55 @@ describe('QrScanner', () => {
     );
     await loop.runTick();
     expect(decoded).toEqual(['after switch']);
+    scanner.destroy();
+  });
+
+  /**
+   * `this.stream` is not assigned yet during the async startup window, so a
+   * switch issued there used to record the options and return, leaving the
+   * in-flight getUserMedia to come up on the *previous* camera while both
+   * promises reported success.
+   */
+  it('setCamera() during the startup window supersedes the in-flight acquisition', async () => {
+    const track = makeFakeTrack();
+    const deferred = makeDeferredMediaDevices();
+    const { internals, loop } = makeManualInternals({
+      mediaDevices: deferred.mediaDevices,
+      frame: () => qrFrame('after startup switch'),
+    });
+    const decoded: string[] = [];
+    const scanner = new QrScanner(
+      makeFakeVideo(),
+      {
+        camera: { facing: 'user' },
+        onDecode: (r) => decoded.push(r.text),
+      },
+      internals,
+    );
+
+    const starting = scanner.start();
+    expect(deferred.pendingCount()).toBe(1);
+
+    const switching = scanner.setCamera({ deviceId: 'cam-2' });
+    // The superseded acquisition resolves late; its stream has no owner and is
+    // released rather than adopted.
+    const orphanTrack = makeFakeTrack();
+    await deferred.resolveNext(makeFakeStream(orphanTrack));
+    await starting;
+    expect(orphanTrack.stop).toHaveBeenCalled();
+
+    await deferred.resolveNext(makeFakeStream(track));
+    await switching;
+
+    expect(deferred.mediaDevices.getUserMedia).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        video: expect.objectContaining({ deviceId: { exact: 'cam-2' } }),
+      }),
+    );
+    // And it comes up actually scanning, not merely holding the new options.
+    expect(track.stop).not.toHaveBeenCalled();
+    await loop.runTick();
+    expect(decoded).toEqual(['after startup switch']);
     scanner.destroy();
   });
 

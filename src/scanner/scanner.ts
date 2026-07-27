@@ -5,13 +5,18 @@ import {
   getTrackCapabilities,
 } from '../camera/capabilities.js';
 import { CameraError } from '../camera/errors.js';
-import { type FrameSource, type Region, createCanvasFrameSource } from '../camera/frame-grabber.js';
+import {
+  type FrameSource,
+  type Region,
+  clampRegion,
+  createCanvasFrameSource,
+} from '../camera/frame-grabber.js';
 import { type CameraOptions, startStream, stopStream } from '../camera/stream.js';
 import { DecodeError } from '../errors.js';
 import type { Detection, QrResult } from '../types.js';
 import { Deduper } from './dedupe.js';
 import { type DecodeRunner, createDecodeRunner } from './runner.js';
-import { StructuredAppendAssembler } from './structured-append.js';
+import { StructuredAppendAssembler, isReassemblable } from './structured-append.js';
 
 export interface QrScannerOptions {
   camera?: CameraOptions;
@@ -147,6 +152,12 @@ export class QrScanner {
   private cancelTick: (() => void) | null = null;
   private lastDecodeAt = Number.NEGATIVE_INFINITY;
   private decoding = false;
+  /**
+   * Set only while the *automatic* hidden-page pause owns the suspension, so
+   * returning to the page resumes it. Any explicit pause()/resume()/stop()
+   * clears it — a caller who paused on purpose while the page was in the
+   * background must not be resumed behind their back when it comes forward.
+   */
   private hiddenPause = false;
   /** A pause requested during the async 'starting' window, honored at start. */
   private pendingPause = false;
@@ -154,8 +165,10 @@ export class QrScanner {
     if (!this.options.pauseOnHidden || typeof document === 'undefined') return;
     if (document.visibilityState === 'hidden') {
       if (this.state === 'scanning') {
-        this.hiddenPause = true;
         this.pause();
+        // Claimed *after* pause(), which clears the flag: ownership of the
+        // suspension goes to whichever of the two paused last.
+        this.hiddenPause = true;
       }
     } else if (this.hiddenPause) {
       this.hiddenPause = false;
@@ -256,6 +269,7 @@ export class QrScanner {
     if (this.state === 'idle' || this.state === 'destroyed') return;
     this.startGen++; // invalidate any in-flight stream acquisition
     this.pendingPause = false;
+    this.hiddenPause = false; // else a later start() inherits a stale claim
     this.cancelLoop();
     this.releaseStream();
     if (typeof document !== 'undefined') {
@@ -273,6 +287,10 @@ export class QrScanner {
       this.pendingPause = true;
       return;
     }
+    // Taken before the state check on purpose: pausing a scanner the hidden-page
+    // handler already suspended is not a no-op, it transfers ownership of the
+    // suspension, so returning to the page leaves it paused.
+    this.hiddenPause = false;
     if (this.state !== 'scanning') return;
     this.cancelLoop();
     this.state = 'paused';
@@ -285,6 +303,7 @@ export class QrScanner {
       this.pendingPause = false;
       return;
     }
+    this.hiddenPause = false;
     if (this.state !== 'paused') return;
     this.state = 'scanning';
     this.scheduleNext();
@@ -306,6 +325,18 @@ export class QrScanner {
   async setCamera(camera: CameraOptions): Promise<void> {
     if (this.state === 'destroyed') throw new Error('scanner was destroyed');
     this.options.camera = camera;
+    // A switch requested while start() is still awaiting getUserMedia has to
+    // supersede that acquisition rather than queue behind it: `this.stream` is
+    // not assigned yet, so the early return below would leave the scanner
+    // coming up on the *previous* camera while reporting success.
+    if (this.state === 'starting') {
+      this.startGen++; // the superseded acquisition releases whatever it got
+      this.cancelLoop();
+      this.releaseStream(); // a stream already assigned mid-attach is ours to stop
+      this.state = 'idle';
+      await this.start();
+      return;
+    }
     if (!this.stream) return;
     const wasScanning = this.state === 'scanning';
     this.cancelLoop();
@@ -447,6 +478,14 @@ export class QrScanner {
       this.scheduleNext();
       return;
     }
+    // grab() captures the region clamped to the frame bounds, so results must
+    // be offset by the rectangle actually captured. Offsetting by the raw
+    // request instead shifts every corner point whenever the region runs off
+    // the frame or carries a fractional origin (a centered square from
+    // videoWidth commonly does).
+    const origin = region
+      ? clampRegion(region, this.video.videoWidth, this.video.videoHeight)
+      : null;
 
     this.lastDecodeAt = now;
     this.decoding = true;
@@ -458,18 +497,23 @@ export class QrScanner {
         multiple: this.options.multiple,
       });
       if (this.state === 'scanning') {
-        if (region) {
+        if (origin) {
           for (const item of [...scan.results, ...scan.detections]) {
             for (const point of item.cornerPoints) {
-              point.x += region.x;
-              point.y += region.y;
+              point.x += origin.x;
+              point.y += origin.y;
             }
           }
         }
         this.emit('detect', scan.detections.length > 0 ? scan.detections : null);
         for (const result of scan.results) {
+          // Only a header that can actually address a sequence slot goes to the
+          // assembler. A degenerate one (total 1, or index past the end) would
+          // be withheld forever, silently swallowing a symbol that decoded
+          // fine, so it fires on its own instead.
           const emitted =
-            result.structuredAppend && this.options.structuredAppend === 'reassemble'
+            this.options.structuredAppend === 'reassemble' &&
+            isReassemblable(result.structuredAppend)
               ? this.assembler.add(result, this.internals.now())
               : result;
           if (!emitted) continue;

@@ -197,4 +197,24 @@ describe('decode() on rendered images', () => {
       RangeError,
     );
   });
+
+  /**
+   * The buffer-length guard is a comparison, and every comparison against NaN
+   * is false — so NaN dimensions slipped through and reported "no code found"
+   * for what is really malformed input, hiding the caller's bug.
+   */
+  it.each([
+    { name: 'NaN width', width: Number.NaN, height: 10 },
+    { name: 'Infinite height', width: 10, height: Number.POSITIVE_INFINITY },
+    { name: 'a fractional width', width: 10.5, height: 10 },
+    { name: 'a negative width', width: -10, height: 10 },
+  ])('throws on $name', ({ width, height }) => {
+    expect(() => decode({ data: new Uint8ClampedArray(400).fill(255), width, height })).toThrow(
+      RangeError,
+    );
+  });
+
+  it('still accepts a zero-sized image as simply undecodable', () => {
+    expect(decode({ data: new Uint8ClampedArray(0), width: 0, height: 0 })).toBeNull();
+  });
 });
