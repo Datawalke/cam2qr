@@ -19,6 +19,7 @@ jobs:
           node-version: 22
           cache: pnpm
           registry-url: https://registry.npmjs.org
+      - run: npm install -g npm@latest
       - run: pnpm install --frozen-lockfile
       - name: Check tag matches package.json version
         run: |
@@ -34,7 +35,7 @@ jobs:
             exit 1
           fi
       # prepublishOnly runs the full gate: typecheck, lint, test, build, size
-      - run: npm publish --provenance
+      - run: npm publish
       - name: Create GitHub Release
         run: gh release create "$GITHUB_REF_NAME" --generate-notes
         env:
