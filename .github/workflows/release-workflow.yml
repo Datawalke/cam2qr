@@ -35,8 +35,6 @@ jobs:
           fi
       # prepublishOnly runs the full gate: typecheck, lint, test, build, size
       - run: npm publish --provenance
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
       - name: Create GitHub Release
         run: gh release create "$GITHUB_REF_NAME" --generate-notes
         env:
