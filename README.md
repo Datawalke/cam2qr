@@ -70,7 +70,7 @@ scanner.destroy();              // full teardown (worker, listeners)
 | `tryInverted` | `true` | also try light-on-dark codes |
 | `tryHarder` | `false` | extra passes: more finder triples + a 2× low-pass (blur recovery) |
 | `maxDownscale` | `2` | downscale huge frames by up to this factor before decoding |
-| `dedupeWindowMs` | `1500` | quiet period before the same payload fires again (`0` = off; tracked per payload) |
+| `dedupeWindowMs` | `1500` | quiet period before the same payload fires again, timed from when it was last **seen** — see below (`0` = off; tracked per payload) |
 | `stopOnDecode` | `false` | stop the camera after the first result |
 | `multiple` | `false` | decode every code in the frame; each symbol fires its own `decode` event |
 | `structuredAppend` | `'reassemble'` | join multi-symbol sequences into one decode event (parity-checked); `'individual'` fires each symbol separately |
@@ -79,6 +79,23 @@ scanner.destroy();              // full teardown (worker, listeners)
 
 Also on the instance: `pause()` / `resume()`, `setZoom(level)`, `getCapabilities()`,
 `listCameras()` (exported standalone).
+
+### How deduping works
+
+`dedupeWindowMs` is timed from when a payload was last **seen**, not from when it last
+fired, and every frame the code stays in view refreshes that timer. So a code held steadily
+in front of the camera fires `onDecode` **exactly once**, however long you hold it — it has
+to leave the frame for longer than the window before it can fire again.
+
+That is what you want for scanning a series of items (each new code fires immediately, and
+one lingering code cannot spam you). It does mean two things are *not* what a first reading
+suggests:
+
+- Holding one code in frame does **not** re-fire every `dedupeWindowMs`.
+- Re-scanning the same item requires it to leave the frame for a full window — pointing away
+  and back is enough.
+
+Set `dedupeWindowMs: 0` to fire on every decoded frame and dedupe yourself.
 
 ### Live outline overlays
 
@@ -200,12 +217,26 @@ The hook starts the camera when the video mounts, releases it on unmount, and re
 results/errors. Pass `enabled: false` to keep the camera off; use `scanner` for imperative
 control (torch, camera switching, `update()`).
 
-Options are captured when the scanner is created — changing `camera` on a later render does
-**not** switch cameras. Switch imperatively instead:
+Live-tunable options are applied as they change, so you can drive them straight from state:
+
+```tsx
+useQrScanner({ dedupeWindowMs, maxScansPerSecond, tryHarder, scanRegion });
+```
+
+That covers `maxScansPerSecond`, `scanRegion`, `tryInverted`, `tryHarder`, `maxDownscale`,
+`dedupeWindowMs`, `stopOnDecode`, `multiple` and `structuredAppend` — the same set
+`scanner.update()` accepts.
+
+Everything else is fixed when the scanner is created, because changing it means reacquiring
+the camera. In particular, changing `camera` on a later render does **not** switch cameras —
+switch imperatively instead:
 
 ```tsx
 scanner?.setCamera({ facing: 'user' }); // or { deviceId } from listCameras()
 ```
+
+`useWorker`, `useNativeDetector` and `pauseOnHidden` are mount-time config; to change one,
+remount the scanner (e.g. with a `key`).
 
 Pass `paused` to suspend and resume decoding **without releasing the camera** — no
 black-flash or permission re-prompt, unlike toggling `enabled`. It is reactive and correct
@@ -237,6 +268,9 @@ Same lifecycle as the React hook, with refs instead of state. `enabled` accepts 
 toggle the camera reactively; `paused` (also `boolean | Ref<boolean>`) suspends and resumes
 decoding while keeping the camera stream warm — no black-flash, unlike `enabled`. Everything
 is torn down when the component's scope disposes.
+
+The composable takes its options object once, so unlike the React hook it does not re-read
+them per render: tune a running scanner with `scanner.value?.update({ … })`.
 
 ## Svelte
 

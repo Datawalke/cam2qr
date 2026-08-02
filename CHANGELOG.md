@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.4.0 — 2026-08-02
+
+### Changed
+
+- **The React hook now applies live-tunable option changes to the running scanner.** React
+  re-evaluates the options object on every render, so `useQrScanner({ dedupeWindowMs })` fed
+  from state looked reactive and silently was not — the value was frozen at scanner creation
+  and the caller had to reach for `scanner.update()` to discover why nothing happened. The
+  `QrScannerUpdate` set (`maxScansPerSecond`, `scanRegion`, `tryInverted`, `tryHarder`,
+  `maxDownscale`, `dedupeWindowMs`, `stopOnDecode`, `multiple`, `structuredAppend`) is now
+  pushed through on change, compared by value so an inline options literal does not thrash,
+  and without touching the camera. Options that *cannot* change without reacquiring the
+  camera (`camera`, `useWorker`, `useNativeDetector`, `pauseOnHidden`) are still fixed at
+  creation — `setCamera()` and remounting remain the ways to change those. The Vue
+  composable and Svelte action take their options object once by design and are unchanged.
+
+### Documentation
+
+- **`dedupeWindowMs` documented as a since-last-*seen* window.** The README table and the
+  option's JSDoc both described it as "quiet period before the same payload fires again",
+  which reads as "re-fires every 1.5s while held". It does not: every frame the code stays in
+  view refreshes its timer, so a code held steadily in front of the camera fires exactly
+  once and has to leave the frame for a full window before it can fire again. The behavior is
+  unchanged and was already covered by unit tests — only the public docs were misleading.
+  Adds a "How deduping works" section spelling out both non-obvious consequences.
+
 ## 1.2.0 — 2026-07-31
 
 ### Fixed

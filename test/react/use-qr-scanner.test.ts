@@ -108,6 +108,42 @@ describe('useQrScanner', () => {
     unmount();
   });
 
+  it('applies live-tunable option changes to the running scanner', async () => {
+    // React re-evaluates the options object every render, so a value driven
+    // from state has to reach the scanner — freezing it at creation is a
+    // silent no-op. dedupeWindowMs is the observable one: widen it and the
+    // held code stays suppressed, drop it to 0 and it fires again.
+    const harness = makeHarness('live tuning');
+    const decoded: string[] = [];
+    const { result, rerender, unmount } = renderHook(
+      ({ dedupeWindowMs }: { dedupeWindowMs: number }) =>
+        useQrScanner({ dedupeWindowMs, onDecode: (r) => decoded.push(r.text) }, harness.internals),
+      { initialProps: { dedupeWindowMs: 5000 } },
+    );
+
+    act(() => result.current.videoRef(harness.video));
+    await waitFor(() => expect(result.current.isScanning).toBe(true));
+
+    await act(() => harness.loop.runTick());
+    expect(decoded).toEqual(['live tuning']);
+
+    // Still inside the window, and each sighting refreshes it — suppressed.
+    harness.clock.advance(1000);
+    await act(() => harness.loop.runTick());
+    expect(decoded).toEqual(['live tuning']);
+
+    // Turning deduping off has to take effect without remounting.
+    rerender({ dedupeWindowMs: 0 });
+    harness.clock.advance(1000);
+    await act(() => harness.loop.runTick());
+    expect(decoded).toEqual(['live tuning', 'live tuning']);
+
+    // Tuning must not disturb the camera.
+    expect(harness.mediaDevices.getUserMedia).toHaveBeenCalledTimes(1);
+    expect(harness.track.stop).not.toHaveBeenCalled();
+    unmount();
+  });
+
   it('StrictMode-style remount during camera startup leaks no stream', async () => {
     // mount → unmount → remount with getUserMedia still pending, the exact
     // sequence React StrictMode produces on every dev mount. The first

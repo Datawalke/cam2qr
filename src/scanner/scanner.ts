@@ -41,7 +41,14 @@ export interface QrScannerOptions {
   tryHarder?: boolean;
   /** Downscale huge frames by up to this factor before decoding. Default 2. */
   maxDownscale?: number;
-  /** Quiet period before the same payload fires again. Default 1500 ms. */
+  /**
+   * Quiet period before the same payload fires again, timed from when the code
+   * was last *seen* — not from when it last fired. Every frame the symbol stays
+   * in view refreshes its timer, so a code held steadily in front of the camera
+   * fires **once**: it has to leave the frame for longer than this window before
+   * it can fire again. `0` disables deduping entirely (every decoded frame
+   * fires). Default 1500 ms.
+   */
   dedupeWindowMs?: number;
   /** Stop the camera after the first successful decode. Default false. */
   stopOnDecode?: boolean;

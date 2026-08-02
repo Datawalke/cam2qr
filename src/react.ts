@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   QrScanner,
   type QrScannerOptions,
+  type QrScannerUpdate,
   type ScannerError,
   type ScannerInternals,
 } from './scanner/scanner.js';
@@ -42,9 +43,14 @@ export interface UseQrScannerReturn {
  * Starts scanning as soon as a video element is attached (and `enabled` is
  * not false); stops and releases the camera on unmount or when disabled.
  * Toggling `paused` suspends/resumes decoding without touching the camera.
- * Option changes other than `enabled`/`paused` do not restart the camera —
- * they are captured at scanner creation; use `scanner.update()` for live
- * tuning.
+ *
+ * Options in the `QrScannerUpdate` set (`maxScansPerSecond`, `scanRegion`,
+ * `tryInverted`, `tryHarder`, `maxDownscale`, `dedupeWindowMs`, `stopOnDecode`,
+ * `multiple`, `structuredAppend`) are applied to the running scanner whenever
+ * they change — pass them straight from state. The rest are fixed at scanner
+ * creation because they cannot be changed without reacquiring the camera:
+ * change `camera` with `scanner.setCamera()`, and treat `useWorker`,
+ * `useNativeDetector` and `pauseOnHidden` as mount-time config.
  */
 export function useQrScanner(
   options: UseQrScannerOptions = {},
@@ -98,6 +104,52 @@ export function useQrScanner(
     if (paused) scanner.pause();
     else scanner.resume();
   }, [scanner, paused]);
+
+  // Push live-tunable options through on change. React re-evaluates the options
+  // object every render, so a caller passing `dedupeWindowMs={fromState}` has
+  // every reason to expect it to take effect; freezing it at scanner creation
+  // is a silent no-op. These are exactly the options update() accepts — the
+  // ones that need no camera reacquisition — and each is compared by value, so
+  // an inline options literal does not thrash.
+  const {
+    maxScansPerSecond,
+    scanRegion,
+    tryInverted,
+    tryHarder,
+    maxDownscale,
+    dedupeWindowMs,
+    stopOnDecode,
+    multiple,
+    structuredAppend,
+  } = options;
+  useEffect(() => {
+    if (!scanner) return;
+    // Only defined values are forwarded: an omitted option means "leave it
+    // alone", matching update()'s own semantics (and exactOptionalPropertyTypes
+    // rules out passing an explicit undefined).
+    const update: QrScannerUpdate = {};
+    if (maxScansPerSecond !== undefined) update.maxScansPerSecond = maxScansPerSecond;
+    if (scanRegion !== undefined) update.scanRegion = scanRegion;
+    if (tryInverted !== undefined) update.tryInverted = tryInverted;
+    if (tryHarder !== undefined) update.tryHarder = tryHarder;
+    if (maxDownscale !== undefined) update.maxDownscale = maxDownscale;
+    if (dedupeWindowMs !== undefined) update.dedupeWindowMs = dedupeWindowMs;
+    if (stopOnDecode !== undefined) update.stopOnDecode = stopOnDecode;
+    if (multiple !== undefined) update.multiple = multiple;
+    if (structuredAppend !== undefined) update.structuredAppend = structuredAppend;
+    scanner.update(update);
+  }, [
+    scanner,
+    maxScansPerSecond,
+    scanRegion,
+    tryInverted,
+    tryHarder,
+    maxDownscale,
+    dedupeWindowMs,
+    stopOnDecode,
+    multiple,
+    structuredAppend,
+  ]);
 
   return { videoRef: setVideo, result, error, isScanning, scanner };
 }
